@@ -8,12 +8,14 @@ local Modules = ReplicatedStorage.Modules
 
 local GameConfig = require(Modules.GameConfig)
 local Logger = require(Modules.Logger)
+local MovementController = require(Modules.MovementController)
+local RollController = require(Modules.RollController)
 local InputController = require(script.Parent.Parent.Input.InputController)
 
 local Log = Logger.new("AircraftController")
 
 local MovementConfig = GameConfig.AircraftMovement
-local MAX_SPEED: number = MovementConfig.MaxSpeed
+local BASE_MAX_SPEED: number = MovementConfig.MaxSpeed
 local ACCELERATION: number = MovementConfig.Acceleration
 local DECELERATION: number = MovementConfig.Deceleration
 local Bounds = MovementConfig.Bounds
@@ -34,9 +36,11 @@ local CurrentPosition = Vector3.zero
 local BaseRotation: CFrame? = nil
 local CurrentVelocity = Vector2.zero
 local CurrentRoll = 0
+local CurrentMaxSpeed = BASE_MAX_SPEED
 local RenderSteppedConnection: RBXScriptConnection? = nil
 local Initialized = false
 local Enabled = false
+local UsingMovementSystem = false
 local EffectiveMinX = MIN_X
 local EffectiveMaxX = MAX_X
 local EffectiveMinY = MIN_Y
@@ -131,7 +135,16 @@ local function findFangModel(): Model?
 		return nil
 	end
 
-	local candidate = aircrafts:FindFirstChild("FANG")
+	local candidate: Instance? = nil
+	for _, child in aircrafts:GetChildren() do
+		if child:IsA("Model") and child:GetAttribute("IsPlayerAircraft") == true then
+			candidate = child
+			break
+		end
+	end
+	if candidate == nil then
+		candidate = aircrafts:FindFirstChild("FANG")
+	end
 	if candidate == nil or not candidate:IsA("Model") then
 		Log:Warn("Workspace.StageRoot.Aircrafts.FANGがModelとして見つかりません")
 		return nil
@@ -236,11 +249,11 @@ local function update(deltaTime: number): ()
 	end
 
 	local moveVector = InputController.GetMoveVector()
-	local targetVelocity = clampMagnitude(moveVector * MAX_SPEED, MAX_SPEED)
+	local targetVelocity = clampMagnitude(moveVector * CurrentMaxSpeed, CurrentMaxSpeed)
 	local rate = if moveVector.Magnitude > 0 then ACCELERATION else DECELERATION
 
 	CurrentVelocity = moveTowards(CurrentVelocity, targetVelocity, rate * deltaTime)
-	CurrentVelocity = clampMagnitude(CurrentVelocity, MAX_SPEED)
+	CurrentVelocity = clampMagnitude(CurrentVelocity, CurrentMaxSpeed)
 
 	local nextPosition = CurrentPosition
 		+ Vector3.new(CurrentVelocity.X, CurrentVelocity.Y, 0) * deltaTime
@@ -248,7 +261,7 @@ local function update(deltaTime: number): ()
 	CurrentVelocity = resolveBoundaryVelocity(nextPosition, clampedPosition, CurrentVelocity)
 	CurrentPosition = clampedPosition
 
-	local normalizedHorizontalSpeed = math.clamp(CurrentVelocity.X / MAX_SPEED, -1, 1)
+	local normalizedHorizontalSpeed = math.clamp(CurrentVelocity.X / CurrentMaxSpeed, -1, 1)
 	local targetRoll = normalizedHorizontalSpeed * MAX_ROLL_RADIANS * BANK_DIRECTION_SIGN
 	local rollAlpha = 1 - math.exp(-BANK_RESPONSE_SPEED * deltaTime)
 	CurrentRoll += (targetRoll - CurrentRoll) * rollAlpha
@@ -258,6 +271,13 @@ end
 
 function AircraftController.Initialize(): ()
 	if Initialized then
+		return
+	end
+	if MovementController.IsInitialized() then
+		UsingMovementSystem = true
+		Initialized = true
+		Enabled = MovementController.IsEnabled()
+		Log:Debug("AircraftController is using MovementController compatibility mode.")
 		return
 	end
 
@@ -273,6 +293,10 @@ function AircraftController.Initialize(): ()
 	end
 
 	local pivot = model:GetPivot()
+	local maxSpeed = model:GetAttribute("MaxSpeed")
+	CurrentMaxSpeed = if typeof(maxSpeed) == "number" and isFinitePositive(maxSpeed)
+		then maxSpeed
+		else BASE_MAX_SPEED
 	FangModel = model
 	InitialPivot = pivot
 	BaseRotation = pivot.Rotation
@@ -286,7 +310,61 @@ function AircraftController.Initialize(): ()
 	Log:Debug("FANGの機体制御を初期化しました")
 end
 
+function AircraftController.BindAircraft(model: Model): boolean
+	if MovementController.IsInitialized() then
+		UsingMovementSystem = true
+		Initialized = true
+		local succeeded = MovementController.SetControlledAircraft(model)
+		Enabled = MovementController.IsEnabled()
+		return succeeded
+	end
+	if typeof(model) ~= "Instance" or not model:IsA("Model") or model.Parent == nil then
+		Log:Warn("PlayerSpawnから無効な機体Modelを受信しました")
+		return false
+	end
+	local root = model:FindFirstChild("Root")
+	if root == nil or not root:IsA("BasePart") then
+		Log:Warn("PlayerSpawn機体にRootが存在しません")
+		return false
+	end
+	if model.PrimaryPart ~= root then
+		model.PrimaryPart = root
+	end
+	if not validateBounds() then
+		return false
+	end
+
+	local maxSpeed = model:GetAttribute("MaxSpeed")
+	CurrentMaxSpeed = if typeof(maxSpeed) == "number" and isFinitePositive(maxSpeed)
+		then maxSpeed
+		else BASE_MAX_SPEED
+	local pivot = model:GetPivot()
+	FangModel = model
+	InitialPivot = pivot
+	BaseRotation = pivot.Rotation
+	synchronizePositionFromPivot(model, pivot, true)
+	CurrentVelocity = Vector2.zero
+	CurrentRoll = 0
+	Enabled = true
+	Initialized = true
+	if RenderSteppedConnection == nil then
+		RenderSteppedConnection = RunService.RenderStepped:Connect(update)
+	end
+	Log:Debug("PlayerSpawn機体をMovementへ引き渡しました", "AircraftId:", model:GetAttribute("AircraftId"))
+	return true
+end
+
 function AircraftController.SetEnabled(enabled: boolean): ()
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		UsingMovementSystem = true
+		if enabled then
+			MovementController.Enable()
+		else
+			MovementController.Disable()
+		end
+		Enabled = MovementController.IsEnabled()
+		return
+	end
 	if not enabled then
 		local wasEnabled = Enabled
 		CurrentVelocity = Vector2.zero
@@ -332,6 +410,10 @@ function AircraftController.SetEnabled(enabled: boolean): ()
 	synchronizePositionFromPivot(model, model:GetPivot(), false)
 	CurrentVelocity = Vector2.zero
 	CurrentRoll = 0
+	local maxSpeed = model:GetAttribute("MaxSpeed")
+	CurrentMaxSpeed = if typeof(maxSpeed) == "number" and isFinitePositive(maxSpeed)
+		then maxSpeed
+		else BASE_MAX_SPEED
 
 	local baseRotation = BaseRotation
 	if baseRotation == nil then
@@ -345,15 +427,24 @@ function AircraftController.SetEnabled(enabled: boolean): ()
 end
 
 function AircraftController.IsEnabled(): boolean
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		return MovementController.IsEnabled()
+	end
 	return Enabled
 end
 
 function AircraftController.GetVelocity(): Vector2
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		return MovementController.GetCurrentVelocity()
+	end
 	return CurrentVelocity
 end
 
 -- 現在のロール角をradianで返す。
 function AircraftController.GetRollAngle(): number
+	if RollController.IsInitialized() then
+		return RollController.GetCurrentRollAngle()
+	end
 	return CurrentRoll
 end
 
@@ -367,6 +458,14 @@ function AircraftController.SetBoundsScale(horizontalScale: number, verticalScal
 	local centerY = (MIN_Y + MAX_Y) * 0.5
 	local scaledHalfWidth = (MAX_X - MIN_X) * 0.5 * horizontalScale
 	local scaledHalfHeight = (MAX_Y - MIN_Y) * 0.5 * verticalScale
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		return MovementController.SetBounds({
+			MinX = centerX - scaledHalfWidth,
+			MaxX = centerX + scaledHalfWidth,
+			MinY = centerY - scaledHalfHeight,
+			MaxY = centerY + scaledHalfHeight,
+		})
+	end
 
 	return applyEffectiveBounds(
 		centerX - scaledHalfWidth,
@@ -382,10 +481,25 @@ function AircraftController.SetEffectiveBounds(
 	minY: number,
 	maxY: number
 ): boolean
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		return MovementController.SetBounds({
+			MinX = minX,
+			MaxX = maxX,
+			MinY = minY,
+			MaxY = maxY,
+		})
+	end
 	return applyEffectiveBounds(minX, maxX, minY, maxY)
 end
 
 function AircraftController.Reset(): ()
+	if UsingMovementSystem or MovementController.IsInitialized() then
+		MovementController.Reset()
+		if RollController.IsInitialized() then
+			RollController.Reset()
+		end
+		return
+	end
 	CurrentVelocity = Vector2.zero
 	CurrentRoll = 0
 
@@ -411,12 +525,14 @@ function AircraftController.Destroy(): ()
 
 	CurrentVelocity = Vector2.zero
 	CurrentRoll = 0
+	CurrentMaxSpeed = BASE_MAX_SPEED
 	CurrentPosition = Vector3.zero
 	FangModel = nil
 	InitialPivot = nil
 	BaseRotation = nil
 	Enabled = false
 	Initialized = false
+	UsingMovementSystem = false
 	EffectiveMinX = MIN_X
 	EffectiveMaxX = MAX_X
 	EffectiveMinY = MIN_Y

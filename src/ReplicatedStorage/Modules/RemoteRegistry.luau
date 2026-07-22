@@ -10,8 +10,10 @@ local RemoteNames = table.freeze({
 	FireWeapon = "FireWeapon",
 	ActivateSpecial = "ActivateSpecial",
 	CombatFeedback = "CombatFeedback",
+	HitFeedback = "HitFeedback",
 	GameState = "GameState",
 	UpgradeChoice = "UpgradeChoice",
+	ResultReady = "ResultReady",
 })
 
 local ValidRemoteNames: { [string]: boolean } = {}

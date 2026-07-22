@@ -6,6 +6,20 @@ type GameState = SharedTypes.GameState
 type AllowedDestinationStates = { [GameState]: boolean }
 type StateTransitionTable = { [GameState]: AllowedDestinationStates }
 
+export type GameId = string
+export type ClearCondition = "ALL_WAVES_COMPLETED"
+export type FailureCondition = "NONE"
+
+export type GameDefinition = {
+	GameId: GameId,
+	DisplayName: string,
+	FirstWaveId: string,
+	ClearCondition: ClearCondition,
+	FailureCondition: FailureCondition,
+}
+
+type GameDefinitionMap = { [GameId]: GameDefinition }
+
 local StateTransitions: StateTransitionTable = {
 	BOOT = {
 		MAIN_MENU = true,
@@ -16,16 +30,25 @@ local StateTransitions: StateTransitionTable = {
 	DIFFICULTY_SELECT = {
 		MAIN_MENU = true,
 		AIRCRAFT_SELECT = true,
+		PLAY_MODE_SELECT = true,
 	},
 	AIRCRAFT_SELECT = {
 		DIFFICULTY_SELECT = true,
 		PLAY_MODE_SELECT = true,
+		PLAYER_SPAWN = true,
+		STAGE_SELECT = true,
+	},
+	PLAYER_SPAWN = {
+		STAGE_INTRO = true,
 	},
 	PLAY_MODE_SELECT = {
+		DIFFICULTY_SELECT = true,
 		AIRCRAFT_SELECT = true,
 		STAGE_SELECT = true,
 	},
 	STAGE_SELECT = {
+		AIRCRAFT_SELECT = true,
+		COMBAT = true,
 		PLAY_MODE_SELECT = true,
 		STAGE_INTRO = true,
 	},
@@ -49,7 +72,28 @@ local StateTransitions: StateTransitionTable = {
 	},
 }
 
+local VerticalSliceGame: GameDefinition = table.freeze({
+	GameId = "VERTICAL_SLICE",
+	DisplayName = "Vertical Slice",
+	FirstWaveId = "WAVE_01",
+	ClearCondition = "ALL_WAVES_COMPLETED",
+	FailureCondition = "NONE",
+})
+
+local Games: GameDefinitionMap = table.freeze({
+	VERTICAL_SLICE = VerticalSliceGame,
+})
+
+local GameIds: { GameId } = {}
+for gameId in Games do
+	table.insert(GameIds, gameId)
+end
+table.sort(GameIds)
+table.freeze(GameIds)
+
 local GameConfig = {
+	DefaultGameId = "VERTICAL_SLICE" :: GameId,
+
 	Runtime = {
 		-- Robloxの描画FPSではなく、時間計算と設計上の基準値。
 		TargetFrameRate = 60,
@@ -97,6 +141,7 @@ local GameConfig = {
 		LookAtOffset = Vector3.new(0, 4, 0),
 		FollowRatio = Vector2.new(0.18, 0.12),
 		ResponseSpeed = 7,
+		RollInfluence = 0.18,
 		FieldOfView = 60,
 	},
 
@@ -146,5 +191,17 @@ local GameConfig = {
 
 	StateTransitions = StateTransitions,
 }
+
+function GameConfig.Get(gameId: GameId): GameDefinition?
+	return Games[gameId]
+end
+
+function GameConfig.Has(gameId: GameId): boolean
+	return Games[gameId] ~= nil
+end
+
+function GameConfig.GetAllIds(): { GameId }
+	return GameIds
+end
 
 return GameConfig

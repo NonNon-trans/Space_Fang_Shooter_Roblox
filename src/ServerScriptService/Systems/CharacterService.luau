@@ -132,4 +132,27 @@ function CharacterService.Initialize(): ()
 	Log:Info("Initialized.")
 end
 
+function CharacterService.Destroy(): ()
+	if not IsInitialized then
+		return
+	end
+
+	IsInitialized = false
+	disconnect(PlayerAddedConnection)
+	disconnect(PlayerRemovingConnection)
+	PlayerAddedConnection = nil
+	PlayerRemovingConnection = nil
+
+	local boundPlayers: { Player } = {}
+	for player in PlayerStates do
+		table.insert(boundPlayers, player)
+	end
+	for _, player in boundPlayers do
+		unbindPlayer(player)
+	end
+
+	PlayerStates = {}
+	Log:Debug("Destroyed.")
+end
+
 return CharacterService

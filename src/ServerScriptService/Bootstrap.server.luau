@@ -11,6 +11,13 @@ local Logger = require(Modules.Logger)
 local RemoteRegistry = require(Modules.RemoteRegistry)
 local StateMachine = require(Modules.StateMachine)
 local CharacterService = require(script.Parent.Systems.CharacterService)
+local ScoreService = require(script.Parent.Systems.ScoreService)
+local ProjectilePool = require(script.Parent.Systems.ProjectilePool)
+local DamageService = require(script.Parent.Systems.DamageService)
+local TargetEnemyService = require(script.Parent.Systems.TargetEnemyService)
+local EnemyDestructionService = require(script.Parent.Systems.EnemyDestructionService)
+local ProjectileService = require(script.Parent.Systems.ProjectileService)
+local CombatService = require(script.Parent.Systems.CombatService)
 
 type GameState = SharedTypes.GameState
 type InitializationStep = {
@@ -40,6 +47,48 @@ local InitializationSteps: { InitializationStep } = {
 		Name = "CharacterService",
 		Run = function(): ()
 			CharacterService.Initialize()
+		end,
+	},
+	{
+		Name = "ScoreService",
+		Run = function(): ()
+			ScoreService.Initialize()
+		end,
+	},
+	{
+		Name = "ProjectilePool",
+		Run = function(): ()
+			ProjectilePool.Initialize()
+		end,
+	},
+	{
+		Name = "DamageService",
+		Run = function(): ()
+			DamageService.Initialize()
+		end,
+	},
+	{
+		Name = "TargetEnemyService",
+		Run = function(): ()
+			TargetEnemyService.Initialize()
+		end,
+	},
+	{
+		Name = "EnemyDestructionService",
+		Run = function(): ()
+			EnemyDestructionService.Initialize()
+		end,
+	},
+	{
+		Name = "ProjectileService",
+		Run = function(): ()
+			ProjectileService.Initialize()
+		end,
+	},
+	{
+		Name = "CombatService",
+		Run = function(): ()
+			CombatService.Initialize()
 		end,
 	},
 }
